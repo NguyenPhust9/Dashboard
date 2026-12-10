@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { StaffResult, StaffSnapshot } from '@/lib/crm-excellent-staff';
 import type { CustomerResult, CustomerSnapshot } from '@/lib/crm-top-customers';
+import type { ProductResult, ProductSnapshot } from '@/lib/crm-top-products';
 import { createRankingRefresh, subscribeToRankingUpdates } from '@/lib/ranking-realtime';
 import { overviewMockData as data } from './overview-mock-data';
 import styles from './overview-details.module.css';
@@ -23,12 +24,37 @@ const readTime = (value: string) => {
 export default function OverviewDetails({ month }: { month: string }) {
   const [staffState, setStaffState] = useState<{ month: string; snapshot: StaffSnapshot | null; error?: string; loading: boolean }>({ month, snapshot: null, loading: true });
   const [customerState, setCustomerState] = useState<{ month: string; snapshot: CustomerSnapshot | null; error?: string; loading: boolean }>({ month, snapshot: null, loading: true });
+  const [productState, setProductState] = useState<{ month: string; snapshot: ProductSnapshot | null; error?: string; loading: boolean }>({ month, snapshot: null, loading: true });
   const [showAllOverdue, setShowAllOverdue] = useState(false);
   const [inactiveDays, setInactiveDays] = useState(30);
   const inactiveRows = data.inactiveDealers.filter(row => row.days >= inactiveDays);
   const conversion = data.funnel.orders / data.funnel.quotes * 100;
   const staff: typeof staffState = staffState.month === month ? staffState : { month, snapshot: null, loading: true };
   const customers: typeof customerState = customerState.month === month ? customerState : { month, snapshot: null, loading: true };
+  const products: typeof productState = productState.month === month ? productState : { month, snapshot: null, loading: true };
+
+  useEffect(() => {
+    let active = true;
+    let controller: AbortController | undefined;
+    setProductState({ month, snapshot: null, loading: true });
+    const refresh = async () => {
+      controller?.abort();
+      controller = new AbortController();
+      try {
+        const response = await fetch(`/api/crm-top-products?month=${encodeURIComponent(month)}`, { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Không đọc được hàng hóa bán chạy từ dữ liệu CRM.');
+        const result = await response.json() as ProductResult;
+        if (!active) return;
+        setProductState({ month, snapshot: result.snapshot?.month === month ? result.snapshot : null, error: result.error, loading: false });
+      } catch (error) {
+        if (!active || (error instanceof Error && error.name === 'AbortError')) return;
+        setProductState(previous => ({ ...previous, month, loading: false, error: error instanceof Error ? error.message : 'Không đọc được hàng hóa bán chạy từ dữ liệu CRM.' }));
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60_000);
+    return () => { active = false; window.clearInterval(timer); controller?.abort(); };
+  }, [month]);
 
   useEffect(() => {
     let active = true;
@@ -170,11 +196,17 @@ export default function OverviewDetails({ month }: { month: string }) {
 
     <div className={styles.trio}>
       <article className={styles.card}>
-        <header className={styles.heading}><h2>Top mẫu xe bán chạy</h2></header>
-        <div className={styles.tableWrap}>
-          <table className={styles.table} aria-label="Top mẫu xe bán chạy"><thead><tr><th>Mẫu xe</th><th className={styles.number}>Số xe</th><th className={styles.number}>Tồn</th></tr></thead>
-            <tbody>{data.models.map(row => <tr key={row.name}><td>{row.name}</td><td className={styles.number}>{row.sold}</td><td className={styles.number}>{row.stock}</td></tr>)}</tbody>
-          </table>
+        <header className={styles.heading}><h2>Hàng hóa bán chạy theo số lượng</h2></header>
+        {products.snapshot?.rows.length ? <ol className={styles.productList}>
+          {products.snapshot.rows.map((row, index) => <li key={row.id} className={styles.productRow}>
+            <div className={styles.productIdentity}><strong>{index + 1}. {row.name}</strong><span>{row.code}</span></div>
+            <div className={styles.productQuantity}><strong>{row.quantity.toLocaleString('vi-VN')}</strong><span>{row.unit}</span></div>
+          </li>)}
+        </ol> : <p className={styles.staffEmpty} role="status">{products.loading ? 'Đang tải hàng hóa bán chạy…' : 'Chưa có số lượng hàng hóa bán chạy cho tháng đã chọn.'}</p>}
+        <div className={styles.staffSource}>
+          <span>AMIS CRM · Hàng hóa bán chạy theo số lượng · {month.split('-').reverse().join('/')}</span>
+          {products.snapshot && <span>Đọc lúc: {readTime(products.snapshot.generatedAt)}</span>}
+          {products.error && <span className={styles.staffError} role="status">{products.error}</span>}
         </div>
       </article>
 

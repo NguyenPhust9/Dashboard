@@ -10,6 +10,7 @@ const logPath = resolve(root, 'data/amis-webhook-worker.log');
 const syncScripts = {
   staff: 'crm-excellent-staff-sync.mjs',
   customers: 'crm-top-customers-sync.mjs',
+  products: 'crm-top-products-sync.mjs',
 };
 const execFileAsync = promisify(execFile);
 
@@ -194,7 +195,7 @@ async function sync(kind, month) {
 
 /** Claim first so a periodic fallback cannot repeatedly jump ahead of webhook work. */
 export async function runWorkerCycle(config, state, {
-  claim, sync: synchronize, acknowledge, health, now = Date.now, shouldStop = () => false,
+  claim, sync: synchronize, acknowledge, health, productSync = async () => {}, now = Date.now, shouldStop = () => false,
 }) {
   const job = await claim();
   if (state.lastErrorCode?.startsWith('QUEUE_')) {
@@ -217,6 +218,7 @@ export async function runWorkerCycle(config, state, {
         await health.update(state.lastErrorCode === 'AUTH_REQUIRED' ? 'auth_required' : 'error', { errorCode: state.lastErrorCode });
       },
     });
+    if (outcome === 'complete') await productSync(job.month).catch(() => {});
     if (job.month === month && config.refreshSeconds) state.nextRefreshAt = now() + config.refreshSeconds * 1000;
     if (!syncFailed) {
       state.lastErrorCode = null;
@@ -230,6 +232,7 @@ export async function runWorkerCycle(config, state, {
     try {
       await synchronize('staff', month);
       await synchronize('customers', month);
+      await productSync(month).catch(() => {});
       state.lastErrorCode = null;
       state.lastCrmErrorCode = null;
       await health.update('idle', { success: true });
@@ -287,6 +290,7 @@ async function main() {
       try {
         const result = await runWorkerCycle(config, state, {
           claim: () => request(config, { action: 'claim' }), sync, health,
+          productSync: month => sync('products', month),
           shouldStop: () => stopped || Date.now() >= deadline,
           acknowledge: (action, currentJob) => request(config, {
             action, month: currentJob.month, leaseToken: currentJob.leaseToken, revision: currentJob.revision,

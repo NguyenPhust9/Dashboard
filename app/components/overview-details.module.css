@@ -94,6 +94,14 @@
 .customerList { display: grid; gap: 18px; max-height: 520px; overflow-y: auto; margin: 16px 0; padding: 0 6px 0 0; list-style: none; }
 .customerRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 16px; }
 
+.productList { display: grid; gap: 12px; margin: 14px 0; padding: 0; list-style: none; }
+.productRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.productIdentity { display: grid; min-width: 0; gap: 3px; }
+.productIdentity strong { overflow: hidden; color: #11243d; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.productIdentity span { color: #637994; font-size: 11px; }
+.productQuantity { display: grid; gap: 3px; justify-items: end; font-size: 11px; white-space: nowrap; }
+.productQuantity strong { color: #20b79f; font-size: 13px; font-variant-numeric: tabular-nums; }
+
 .dayFilter { display: flex; align-items: center; flex-shrink: 0; color: #637994; font-size: 11px; }
 .dayFilter button { padding: 2px 4px; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; font-size: inherit; }
 .dayFilter button + button::before { content: '/'; margin-right: 7px; color: #8d9bb0; }

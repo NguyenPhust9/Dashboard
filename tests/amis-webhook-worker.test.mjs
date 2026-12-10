@@ -144,6 +144,19 @@ test('webhook claim takes precedence and a completed current-month job postpones
   assert.equal(state.lastErrorCode, null);
 });
 
+test('product widget refresh does not change completed staff and customer jobs', async () => {
+  const { calls, dependencies } = cycleFixture({
+    claim: async () => job,
+    productSync: async month => { calls.push(['products', month]); throw new Error('Product widget unavailable'); },
+  });
+  const state = { nextRefreshAt: 0, lastErrorCode: null };
+  assert.equal((await runWorkerCycle({ refreshSeconds: 0 }, state, dependencies)).outcome, 'complete');
+  assert.deepEqual(calls.filter(call => call[0] !== 'health'), [
+    ['staff', '2026-11'], ['customers', '2026-11'], 'complete', ['products', '2026-11'],
+  ]);
+  assert.equal(state.lastErrorCode, null);
+});
+
 test('a claimed job finishes after shutdown is requested, but shutdown starts no periodic work', async () => {
   const { calls, dependencies } = cycleFixture({ claim: async () => job, shouldStop: () => true });
   const state = { nextRefreshAt: 0, lastErrorCode: null };

@@ -13,7 +13,8 @@
     "crm:webhook:worker": "node scripts/amis-webhook-worker.mjs",
     "crm:weekly-report:sync": "node scripts/crm-weekly-report-sync.mjs",
     "crm:product-sales:sync": "node scripts/amis-product-sales-sync.mjs --month 2026-11",
-    "crm:top-products:sync": "node scripts/crm-top-products-sync.mjs"
+    "crm:top-products:sync": "node scripts/crm-top-products-sync.mjs",
+    "crm:top-products-by-value:sync": "node scripts/crm-top-products-by-value-sync.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.12.7",

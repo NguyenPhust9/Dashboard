@@ -180,6 +180,7 @@ export default function Dashboard() {
   const [accountingReceivable, setAccountingReceivable] = useState<AccountingReceivableResult | null>(null);
   const [reportSyncing, setReportSyncing] = useState(false);
   const [reportSyncMessage, setReportSyncMessage] = useState('Đang gửi yêu cầu đồng bộ...');
+  const [rankingSync, setRankingSync] = useState<{ month: string; message: string } | null>(null);
 
   function notify(message: string) {
     setNotice(message);
@@ -203,6 +204,25 @@ export default function Dashboard() {
       if (showToast) notify('Không thể kết nối tới API server');
     } finally {
       setLoadingCrm(false);
+    }
+  }, []);
+
+  const requestRankingSync = useCallback(async (month: string) => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return;
+    setRankingSync({ month, message: 'Đang gửi yêu cầu cập nhật xếp hạng CRM…' });
+    try {
+      const response = await fetch('/api/crm-rankings/sync', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ month }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || 'Không gửi được yêu cầu đồng bộ xếp hạng CRM.');
+      setRankingSync(previous => previous?.month === month
+        ? { month, message: 'Đã gửi yêu cầu cập nhật nhân viên và đại lý. Số liệu sẽ tự hiện khi worker CRM xử lý xong.' }
+        : previous);
+    } catch (error) {
+      setRankingSync(previous => previous?.month === month
+        ? { month, message: error instanceof Error ? error.message : 'Không gửi được yêu cầu đồng bộ xếp hạng CRM.' }
+        : previous);
     }
   }, []);
 
@@ -568,9 +588,10 @@ export default function Dashboard() {
           })}
         </section>
         <section className="report-controls" aria-label="Tham số báo cáo doanh số tuần">
-          <label>Tháng <input type="month" value={reportMonth} onChange={event => { const month = event.target.value; setReportMonth(month); void loadWeeklyReport(month, reportByEmployee); if (salesPeriodView === 'month') loadMonthlyTrend(month); }} /></label>
+          <label>Tháng <input type="month" value={reportMonth} onChange={event => { const month = event.target.value; setReportMonth(month); void loadWeeklyReport(month, reportByEmployee); void requestRankingSync(month); if (salesPeriodView === 'month') loadMonthlyTrend(month); }} /></label>
           <label><input type="checkbox" checked={reportByEmployee} onChange={event => setReportByEmployee(event.target.checked)} /> Xem chi tiết theo nhân viên</label>
-          <button className="button button-primary" onClick={() => loadWeeklyReport(reportMonth, reportByEmployee)} disabled={loadingCrm}>Đồng bộ</button>
+          <button className="button button-primary" onClick={() => { void loadWeeklyReport(reportMonth, reportByEmployee); void requestRankingSync(reportMonth); }} disabled={loadingCrm}>Đồng bộ</button>
+          {rankingSync?.month === reportMonth && <span className="ranking-sync-status" role="status">{rankingSync.message}</span>}
         </section>
         {reportByEmployee && <section className="report-detail-view"><article className="panel table-panel"><div className="panel-heading"><div><h2>Chi tiết doanh số theo nhân viên · {weeklyReportPeriod}</h2><p>Thực hiện từng tuần từ Báo cáo tiến độ doanh số AMIS CRM</p></div></div><div className="table-scroll"><table><thead><tr><th>NHÂN VIÊN</th><th>TUẦN 1</th><th>TUẦN 2</th><th>TUẦN 3</th><th>TUẦN 4</th><th>TUẦN 5</th><th>TỔNG THÁNG</th></tr></thead><tbody>{reportRows.map((row, index) => { const weeks = ['First', 'Second', 'Third', 'Forth', 'Fifth'].map(name => Number(row[`DoneOf${name}Week`] || 0)); const done = Number(row.DoneOfMonth || 0); return <tr key={String(row.OUEmployeeID || index)}><td><strong>{String(row.OUEmployeeIDText || row.EmployeeName || 'Không rõ')}</strong></td>{weeks.map((value, week) => <td className="amount-cell" key={week}>{value ? `${value.toLocaleString('vi-VN')} ₫` : '-'}</td>)}<td className="amount-cell"><strong>{done.toLocaleString('vi-VN')} ₫</strong></td></tr>; })}{reportRows.length === 0 && <tr><td colSpan={7} className="empty-row">Nhấn “Áp dụng báo cáo” để tải danh sách nhân viên.</td></tr>}</tbody></table></div><div className="table-footer"><span>Tổng: <b>{crmData?.weeklyReport?.totalFormatted || '-'}</b></span></div></article></section>}
         <section className="primary-grid"><article className="panel sales-panel"><div className="panel-heading"><div><h2>{active === 4 ? 'Dự kiến thu công nợ' : active === 8 ? 'Tiến độ và dự báo KPI tháng' : `Doanh số đã ghi theo ${salesPeriodView === 'week' ? 'tuần' : 'tháng'} (AMIS CRM · ${weeklyReportPeriod})`}</h2><p>{active === 4 ? 'Dòng tiền thực thu và phải thu trên đơn hàng' : `Nguồn: Báo cáo tiến độ thực hiện doanh số tuần AMIS CRM · ${weeklyReportPeriod}.`}</p></div><label className="select-chip"><select aria-label="Kiểu tổng hợp doanh số" value={salesPeriodView} onChange={event => { const view = event.target.value as 'week' | 'month'; setSalesPeriodView(view); if (view === 'month') loadMonthlyTrend(reportMonth); }}><option value="week">Theo tuần</option><option value="month">Theo tháng</option></select><ChevronDown size={13}/></label></div><div className="chart-legend"><span><i className="legend-dot green"/> Thực hiện (Báo cáo AMIS)</span></div><div className="chart-wrap"><div className="y-labels"><span>Cao nhất</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div><div className="chart"><div className="grid-lines"><i/><i/><i/><i/><i/></div><div className="bars">{salesPeriodBuckets.map((bucket, i) => <div className="bar-slot" key={bucket.label} title={`${bucket.label}: ${bucket.value.toLocaleString('vi-VN')} ₫`}><span className={`bar ${i === salesPeriodBuckets.length - 1 ? 'bar-highlight' : ''}`} style={{height: `${bucket.height}%`}}/></div>)}</div><div className="x-labels">{salesPeriodBuckets.map(bucket => <span key={bucket.label}>{bucket.label}</span>)}</div></div></div><div className="chart-bottom"><div><span>Tổng doanh số</span><strong>{reportTotal.toLocaleString('vi-VN')} ₫</strong></div><div><span>Trung bình / ngày</span><strong>{reportAverageDaily.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} ₫</strong></div><div><span>Mục tiêu tháng</span><strong>{kpiTarget > 0 ? `${kpiTarget.toLocaleString('vi-VN')} ₫` : 'Chưa nhập KPI'}</strong></div></div></article>

@@ -16,6 +16,8 @@ Kiểm tra ngày 27/11/2026 xác nhận URL, POST và Bearer trong CRM khớp c�
 
 `CRM → /api/amis-webhook → hàng đợi Supabase → worker trên máy → API widget CRM → snapshot Dashboard → Realtime trên trình duyệt`.
 
+Khi người dùng chọn tháng hoặc nhấn **Đồng bộ** trên Dashboard, web cũng gửi tháng đó vào cùng hàng đợi qua `/api/crm-rankings/sync`. Lời xác nhận chỉ có nghĩa là yêu cầu đã được lưu; các ô xếp hạng tự đọc bản mới sau khi worker xử lý. Chọn tháng tương lai hoặc tháng quá 24 tháng trước sẽ bị từ chối.
+
 Worker chỉ cập nhật **Nhân viên xuất sắc** và **Top đại lý doanh số**. Mỗi lượt lấy lần lượt hai snapshot bằng các script đồng bộ hiện có; không chạy song song trên cùng phiên Chrome. Chỉ xác nhận hoàn tất khi cả hai đã lưu thành công. Khi API lỗi, phiên AMIS hết hạn hoặc máy mất mạng, hàng đợi giữ yêu cầu để thử lại; bản số liệu gần nhất vẫn còn trên web. Mỗi lượt giữ quyền xử lý trong 10 phút; worker dừng giữa chừng thì yêu cầu có thể được nhận lại khi hết thời hạn. Một xác nhận đã hết hạn (HTTP 409) không ghi đè trạng thái của lượt mới.
 
 Máy phải bật, worker phải chạy và phiên AMIS phải còn đăng nhập để lấy số mới. Webhook là thông báo có thay đổi, không thay thế quyền truy cập API CRM. Tốc độ cập nhật gồm tối đa khoảng 5 giây chờ worker cộng thời gian đọc hai widget và thông báo Realtime; không bảo đảm tức thì. Các tác vụ đồng bộ định kỳ 5 phút vẫn giữ làm dự phòng, và trình duyệt vẫn kiểm tra snapshot mỗi phút nếu Realtime bị ngắt.

@@ -5,6 +5,7 @@ import type { StaffResult, StaffSnapshot } from '@/lib/crm-excellent-staff';
 import type { CustomerResult, CustomerSnapshot } from '@/lib/crm-top-customers';
 import type { ProductResult, ProductSnapshot } from '@/lib/crm-top-products';
 import type { ProductValueResult, ProductValueSnapshot } from '@/lib/crm-top-products-by-value';
+import type { ReorderSuggestions } from '@/lib/reorder-suggestions';
 import { createRankingRefresh, subscribeToRankingUpdates } from '@/lib/ranking-realtime';
 import { overviewMockData as data } from './overview-mock-data';
 import styles from './overview-details.module.css';
@@ -27,6 +28,7 @@ export default function OverviewDetails({ month }: { month: string }) {
   const [customerState, setCustomerState] = useState<{ month: string; snapshot: CustomerSnapshot | null; error?: string; loading: boolean }>({ month, snapshot: null, loading: true });
   const [productState, setProductState] = useState<{ month: string; snapshot: ProductSnapshot | null; error?: string; loading: boolean }>({ month, snapshot: null, loading: true });
   const [productValueState, setProductValueState] = useState<{ month: string; snapshot: ProductValueSnapshot | null; error?: string; loading: boolean }>({ month, snapshot: null, loading: true });
+  const [reorderState, setReorderState] = useState<{ data: ReorderSuggestions | null; error?: string; loading: boolean }>({ data: null, loading: true });
   const [showAllOverdue, setShowAllOverdue] = useState(false);
   const [inactiveDays, setInactiveDays] = useState(30);
   const inactiveRows = data.inactiveDealers.filter(row => row.days >= inactiveDays);
@@ -34,6 +36,28 @@ export default function OverviewDetails({ month }: { month: string }) {
   const customers: typeof customerState = customerState.month === month ? customerState : { month, snapshot: null, loading: true };
   const products: typeof productState = productState.month === month ? productState : { month, snapshot: null, loading: true };
   const productsByValue: typeof productValueState = productValueState.month === month ? productValueState : { month, snapshot: null, loading: true };
+
+  useEffect(() => {
+    let active = true;
+    let controller: AbortController | undefined;
+    const refresh = async () => {
+      controller?.abort();
+      controller = new AbortController();
+      try {
+        const response = await fetch('/api/reorder-suggestions', { cache: 'no-store', signal: controller.signal });
+        const result = await response.json() as ReorderSuggestions & { error?: string };
+        if (!response.ok) throw new Error(result.error || 'Chưa tải được gợi ý nhập hàng.');
+        if (active) setReorderState({ data: result, loading: false });
+      } catch (error) {
+        if (!active || (error instanceof Error && error.name === 'AbortError')) return;
+        setReorderState(previous => ({ ...previous, loading: false,
+          error: error instanceof Error ? error.message : 'Chưa tải được gợi ý nhập hàng.' }));
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5 * 60_000);
+    return () => { active = false; window.clearInterval(timer); controller?.abort(); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -250,12 +274,22 @@ export default function OverviewDetails({ month }: { month: string }) {
         </div>
       </article>
 
-      <article className={`${styles.card} ${styles.warning}`}>
-        <header className={styles.heading}><h2>Hàng tồn trên 90 ngày</h2></header>
-        <div className={styles.tableWrap}>
-          <table className={styles.table} aria-label="Hàng tồn trên 90 ngày"><thead><tr><th>SKU</th><th className={styles.number}>SL</th><th className={styles.number}>Giá trị vốn</th></tr></thead>
-            <tbody>{data.agedStock.map(row => <tr key={row.sku}><td>{row.sku}</td><td className={styles.number}>{row.quantity}</td><td className={styles.number}>{money(row.cost)}</td></tr>)}</tbody>
-          </table>
+      <article className={styles.card} aria-label="Gợi ý nhập hàng">
+        <header className={styles.heading}><h2>Gợi ý nhập hàng</h2><a href="https://tonkho-abraham.vercel.app/" target="_blank" rel="noopener noreferrer">Xem tất cả</a></header>
+        <p className={styles.reorderIntro}>Dựa trên tồn kho hiện tại và lượng bán trung bình để dự trữ {reorderState.data?.reserveMonths ?? 2} tháng.</p>
+        {reorderState.data ? (reorderState.data.items.length ? <>
+          <p className={styles.reorderCount}>{reorderState.data.total.toLocaleString('vi-VN')} sản phẩm cần nhập · hiển thị 5 sản phẩm đầu</p>
+          <ol className={styles.reorderList}>{reorderState.data.items.slice(0, 5).map((item, index) => <li key={`${item.model}-${index}`} className={styles.reorderRow}>
+            {item.thumbnail && <img className={styles.reorderThumbnail} src={item.thumbnail} alt="" loading="lazy" />}
+            <div className={styles.reorderIdentity}><strong>{item.model}</strong><span>Tồn kho: {item.stock.toLocaleString('vi-VN')} · Bán TB/tháng: {item.averageMonthlySales.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</span></div>
+            <div className={styles.reorderQuantity}><span>Cần nhập</span><strong>{item.reorderQuantity.toLocaleString('vi-VN')}</strong></div>
+          </li>)}</ol>
+        </> : <p className={styles.staffEmpty}>Tồn kho hiện tại đang đủ mức dự trữ.</p>)
+          : <p className={styles.staffEmpty} role="status">{reorderState.loading ? 'Đang tải gợi ý nhập hàng…' : 'Chưa tải được gợi ý nhập hàng.'}</p>}
+        <div className={styles.staffSource}>
+          <span>Nguồn: website Tồn kho Abraham · tồn kho hiện tại, không theo tháng đã chọn</span>
+          {reorderState.data && <span>Cập nhật kho: {readTime(reorderState.data.inventoryUpdatedAt)}</span>}
+          {reorderState.error && <span className={styles.staffError} role="status">{reorderState.error}{reorderState.data ? ' Đang hiển thị bản đã tải gần nhất.' : ''}</span>}
         </div>
       </article>
     </div>

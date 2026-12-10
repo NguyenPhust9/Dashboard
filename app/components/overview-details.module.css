@@ -102,6 +102,17 @@
 .productQuantity { display: grid; gap: 3px; justify-items: end; font-size: 11px; white-space: nowrap; }
 .productQuantity strong { color: #20b79f; font-size: 13px; font-variant-numeric: tabular-nums; }
 
+.reorderIntro { margin: 2px 0 8px; color: #637994; font-size: 12px; line-height: 1.5; }
+.reorderCount { margin: 0 0 10px; color: #315b4a; font-size: 11px; font-weight: 600; }
+.reorderList { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.reorderRow { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid #edf1f7; }
+.reorderThumbnail { width: 40px; height: 40px; flex: 0 0 40px; border: 1px solid #edf1f7; border-radius: 6px; object-fit: contain; }
+.reorderIdentity { display: grid; min-width: 0; flex: 1; gap: 4px; }
+.reorderIdentity strong { overflow: hidden; color: #11243d; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.reorderIdentity span { color: #637994; font-size: 11px; line-height: 1.4; }
+.reorderQuantity { display: grid; justify-items: end; gap: 2px; min-width: 62px; color: #637994; font-size: 10px; white-space: nowrap; }
+.reorderQuantity strong { color: #1c7455; font-size: 15px; font-variant-numeric: tabular-nums; }
+
 .dayFilter { display: flex; align-items: center; flex-shrink: 0; color: #637994; font-size: 11px; }
 .dayFilter button { padding: 2px 4px; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; font-size: inherit; }
 .dayFilter button + button::before { content: '/'; margin-right: 7px; color: #8d9bb0; }

@@ -22,11 +22,4 @@ export const overviewMockData = {
     { name: 'Mẫu M5', sold: 82, stock: 31 },
   ],
   funnel: { opportunities: 240, quotes: 192, orders: 120 },
-  agedStock: [
-    { sku: 'SKU-001', quantity: 28, cost: 168_000_000 },
-    { sku: 'SKU-002', quantity: 19, cost: 123_500_000 },
-    { sku: 'SKU-003', quantity: 15, cost: 97_500_000 },
-    { sku: 'SKU-004', quantity: 12, cost: 72_000_000 },
-    { sku: 'SKU-005', quantity: 8, cost: 48_000_000 },
-  ],
 };

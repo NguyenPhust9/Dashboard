@@ -149,12 +149,6 @@ interface ReceivableAgeValues {
   totalOverdue: number;
 }
 
-const fallbackRegionalInsightRows: RegionalSalesRow[] = [
-  { name: 'Miền Tây', value: 191_500_000, organizationUnitId: 0, misaCode: 'fallback-mien-tay' },
-  { name: 'Miền Đông & TP.HCM', value: 194_500_000, organizationUnitId: 0, misaCode: 'fallback-mien-dong-hcm' },
-  { name: 'Miền Trung', value: 127_500_000, organizationUnitId: 0, misaCode: 'fallback-mien-trung' },
-];
-
 export default function Dashboard() {
   const pathname = usePathname();
   const router = useRouter();
@@ -172,9 +166,11 @@ export default function Dashboard() {
   const [kpiTargetInput, setKpiTargetInput] = useState('');
   const [salesPeriodView, setSalesPeriodView] = useState<'week' | 'month'>('week');
   const [reportMonth, setReportMonth] = useState('2026-11');
+  const [selectedReport, setSelectedReport] = useState<{ month: string; salesByWeek: Array<{ label: string; value: number }>; weeklyReport: NonNullable<CrmDashboardData['weeklyReport']> } | null>(null);
+  const [regionalSnapshot, setRegionalSnapshot] = useState<{ month: string; rows: RegionalSalesRow[] } | null>(null);
+  const [monthlyTrend, setMonthlyTrend] = useState<{ month: string; rows: Array<{ label: string; value: number }> } | null>(null);
   const [reportByEmployee, setReportByEmployee] = useState(false);
-  const [reportRows, setReportRows] = useState<Array<Record<string, unknown>>>([]);
-  const [regionalSalesRows, setRegionalSalesRows] = useState<RegionalSalesRow[]>([]);
+  const [reportRowSnapshot, setReportRowSnapshot] = useState<{ month: string; rows: Array<Record<string, unknown>> } | null>(null);
   const [productSalesRows, setProductSalesRows] = useState<ProductSalesRow[]>([]);
   const [receivableAge, setReceivableAge] = useState<ReceivableAgeValues | null>(null);
   const [accountingReceivable, setAccountingReceivable] = useState<AccountingReceivableResult | null>(null);
@@ -231,7 +227,8 @@ export default function Dashboard() {
       const response = await fetch(`/api/crm-regional-sales?month=${month}`, { cache: 'no-store' });
       if (!response.ok) return false;
       const data = await response.json() as { rows?: RegionalSalesRow[] };
-      setRegionalSalesRows(Array.isArray(data.rows) ? data.rows : []);
+      const rows = Array.isArray(data.rows) ? data.rows : [];
+      setRegionalSnapshot({ month, rows });
       return true;
     } catch {
       // Report 26 may be ready a moment before the regional widget snapshot.
@@ -272,8 +269,8 @@ export default function Dashboard() {
       const cached = await fetch(`/api/crm-weekly-report?month=${month}&byEmployee=${byEmployee}&storedOnly=true`, { cache: 'no-store' });
       if (cached.status === 200) {
         const report = await cached.json();
-        setCrmData(current => current ? { ...current, salesByWeek: report.salesByWeek, weeklyReport: report.weeklyReport } : current);
-        setReportRows(Array.isArray(report.rows) ? report.rows : []);
+        setSelectedReport({ month, salesByWeek: report.salesByWeek, weeklyReport: report.weeklyReport });
+        setReportRowSnapshot({ month, rows: Array.isArray(report.rows) ? report.rows : [] });
         void loadRegionalSales(month);
         notify(`Đã tải báo cáo ${report.weeklyReport.monthLabel}/${report.weeklyReport.year}${byEmployee ? ' theo nhân viên' : ''}`);
         return;
@@ -296,8 +293,8 @@ export default function Dashboard() {
       }
       if (!response?.ok) throw new Error('Đã gửi yêu cầu. Bikeforce sẽ đồng bộ khi worker chạy; hãy thử lại sau ít phút.');
       const report = await response.json();
-      setCrmData(current => current ? { ...current, salesByWeek: report.salesByWeek, weeklyReport: report.weeklyReport } : current);
-      setReportRows(Array.isArray(report.rows) ? report.rows : []);
+      setSelectedReport({ month, salesByWeek: report.salesByWeek, weeklyReport: report.weeklyReport });
+      setReportRowSnapshot({ month, rows: Array.isArray(report.rows) ? report.rows : [] });
       void loadRegionalSales(month);
       notify(`Đã tải báo cáo ${report.weeklyReport.monthLabel}/${report.weeklyReport.year}${byEmployee ? ' theo nhân viên' : ''}`);
     } catch (error) {
@@ -326,7 +323,7 @@ export default function Dashboard() {
         label: report.weeklyReport.monthLabel,
         value: report.weeklyReport.total,
       }));
-      setCrmData((current) => current ? { ...current, salesByMonth } : current);
+      setMonthlyTrend({ month: endMonth, rows: salesByMonth });
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không tải được xu hướng theo tháng.');
     } finally {
@@ -340,6 +337,19 @@ export default function Dashboard() {
     void loadProductSales(reportMonth);
     void loadReceivableAge(reportMonth);
   }, [loadAmisData, loadProductSales, loadReceivableAge, loadRegionalSales, reportMonth]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/crm-weekly-report?month=${reportMonth}&byEmployee=false&storedOnly=true`, { cache: 'no-store' })
+      .then(async response => response.ok ? response.json() : null)
+      .then(report => {
+        if (!cancelled && report?.weeklyReport) {
+          setSelectedReport({ month: reportMonth, salesByWeek: report.salesByWeek, weeklyReport: report.weeklyReport });
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [reportMonth]);
 
   useEffect(() => {
     if (active !== 0) return;
@@ -380,32 +390,33 @@ export default function Dashboard() {
       : index === 3 ? receivableKpi(accountingReceivable) : item)
     : kpis;
   const activeSalesByDay = crmData?.connected && crmData.salesByDay?.length ? crmData.salesByDay : fallbackSalesByDay;
+  const monthNumber = Number(reportMonth.slice(5));
+  const monthYearLabel = `tháng ${monthNumber}/${reportMonth.slice(0, 4)}`;
+  const monthShortLabel = `T${monthNumber}`;
+  const visibleReport = selectedReport?.month === reportMonth ? selectedReport : null;
+  const reportRows = reportRowSnapshot?.month === reportMonth ? reportRowSnapshot.rows : [];
+  const visibleRegionalRows = regionalSnapshot?.month === reportMonth ? regionalSnapshot.rows : [];
   const salesPeriodBuckets = useMemo(() => {
-    const source = salesPeriodView === 'week' ? crmData?.salesByWeek : crmData?.salesByMonth;
-    const fallback = salesPeriodView === 'week'
-      ? [{ label: 'Tuần 1', value: 98_000_000 }, { label: 'Tuần 2', value: 122_000_000 }, { label: 'Tuần 3', value: 146_000_000 }, { label: 'Tuần 4', value: 142_000_000 }, { label: 'Tuần 5', value: 0 }]
-      : [{ label: 'Tháng 8', value: 0 }, { label: 'Tháng 9', value: 0 }, { label: 'Tháng 10', value: 2_180_000_000 }, { label: 'Tháng 11', value: 508_102_205 }];
-    const values = source?.length ? source : fallback;
+    const values = salesPeriodView === 'week'
+      ? visibleReport?.salesByWeek || []
+      : monthlyTrend?.month === reportMonth ? monthlyTrend.rows : [];
     const max = Math.max(1, ...values.map((item) => item.value));
     return values.map((item) => ({ ...item, height: item.value > 0 ? Math.max(18, Math.round((item.value / max) * 96)) : 0 }));
-  }, [crmData, salesPeriodView]);
-  const weeklyReportPeriod = crmData?.weeklyReport
-    ? `${crmData.weeklyReport.monthLabel}/${crmData.weeklyReport.year}`
-    : 'Tháng 10/2026';
-  const reportDays = crmData?.weeklyReport
-    ? new Date(crmData.weeklyReport.year, Number(crmData.weeklyReport.monthLabel.replace(/\D/g, '')), 0).getDate()
-    : 31;
-  const reportTotal = crmData?.weeklyReport?.total ?? 1_972_566_196;
-  const reportAverageDaily = reportTotal / Math.max(1, reportDays);
+  }, [monthlyTrend, reportMonth, salesPeriodView, visibleReport]);
+  const weeklyReportPeriod = `Tháng ${monthNumber}/${reportMonth.slice(0, 4)}`;
+  const reportDays = new Date(Number(reportMonth.slice(0, 4)), monthNumber, 0).getDate();
+  const reportTotal = visibleReport?.weeklyReport.total;
+  const reportAverageDaily = reportTotal === undefined ? undefined : reportTotal / Math.max(1, reportDays);
+  const regionalTotal = visibleRegionalRows.reduce((sum, row) => sum + row.value, 0);
   const regionalInsightRows = useMemo(() => {
-    const rows = regionalSalesRows.length > 0 ? regionalSalesRows : fallbackRegionalInsightRows;
+    const rows = regionalSnapshot?.month === reportMonth ? regionalSnapshot.rows : [];
     const max = Math.max(1, ...rows.map((row) => row.value));
     return rows.map((row) => ({
       ...row,
       width: Math.max(8, Math.round((row.value / max) * 100)),
       valueFormatted: `${(row.value / 1_000_000).toLocaleString('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} tr`,
     }));
-  }, [regionalSalesRows]);
+  }, [regionalSnapshot, reportMonth]);
 
   const productInsightRows = useMemo(() => {
     const max = Math.max(1, ...productSalesRows.map((row) => row.value));
@@ -466,15 +477,15 @@ export default function Dashboard() {
   }, [sourceRows, query, region]);
 
   const regionalBars = useMemo(() => {
-    if (crmData?.connected && crmData.regionalSales?.length) {
-      return crmData.regionalSales;
-    }
-    return [
-      { name: 'Miền Tây', valueFormatted: '191,5 tr', heightPercent: 91, color: '#285c4a' },
-      { name: 'Miền Đông & TP.HCM', valueFormatted: '194,5 tr', heightPercent: 95, color: '#377a61' },
-      { name: 'Miền Trung', valueFormatted: '127,5 tr', heightPercent: 62, color: '#82ad93' },
-    ];
-  }, [crmData]);
+    const rows = regionalSnapshot?.month === reportMonth ? regionalSnapshot.rows : [];
+    const max = Math.max(1, ...rows.map(row => row.value));
+    return rows.map((row, index) => ({
+      name: row.name,
+      valueFormatted: `${(row.value / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} tr`,
+      heightPercent: Math.round(row.value / max * 100),
+      color: ['#377a61', '#82ad93', '#285c4a'][index % 3],
+    }));
+  }, [regionalSnapshot, reportMonth]);
 
   const syncTimeLabel = useMemo(() => {
     if (!crmData?.updatedAt) return 'Đang đồng bộ...';
@@ -588,16 +599,16 @@ export default function Dashboard() {
           })}
         </section>
         <section className="report-controls" aria-label="Tham số báo cáo doanh số tuần">
-          <label>Tháng <input type="month" value={reportMonth} onChange={event => { const month = event.target.value; setReportMonth(month); void loadWeeklyReport(month, reportByEmployee); void requestRankingSync(month); if (salesPeriodView === 'month') loadMonthlyTrend(month); }} /></label>
+          <label>Tháng <input type="month" value={reportMonth} onChange={event => { const month = event.target.value; if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return; setReportMonth(month); void loadWeeklyReport(month, reportByEmployee); void requestRankingSync(month); if (salesPeriodView === 'month') loadMonthlyTrend(month); }} /></label>
           <label><input type="checkbox" checked={reportByEmployee} onChange={event => setReportByEmployee(event.target.checked)} /> Xem chi tiết theo nhân viên</label>
           <button className="button button-primary" onClick={() => { void loadWeeklyReport(reportMonth, reportByEmployee); void requestRankingSync(reportMonth); }} disabled={loadingCrm}>Đồng bộ</button>
           {rankingSync?.month === reportMonth && <span className="ranking-sync-status" role="status">{rankingSync.message}</span>}
         </section>
-        {reportByEmployee && <section className="report-detail-view"><article className="panel table-panel"><div className="panel-heading"><div><h2>Chi tiết doanh số theo nhân viên · {weeklyReportPeriod}</h2><p>Thực hiện từng tuần từ Báo cáo tiến độ doanh số AMIS CRM</p></div></div><div className="table-scroll"><table><thead><tr><th>NHÂN VIÊN</th><th>TUẦN 1</th><th>TUẦN 2</th><th>TUẦN 3</th><th>TUẦN 4</th><th>TUẦN 5</th><th>TỔNG THÁNG</th></tr></thead><tbody>{reportRows.map((row, index) => { const weeks = ['First', 'Second', 'Third', 'Forth', 'Fifth'].map(name => Number(row[`DoneOf${name}Week`] || 0)); const done = Number(row.DoneOfMonth || 0); return <tr key={String(row.OUEmployeeID || index)}><td><strong>{String(row.OUEmployeeIDText || row.EmployeeName || 'Không rõ')}</strong></td>{weeks.map((value, week) => <td className="amount-cell" key={week}>{value ? `${value.toLocaleString('vi-VN')} ₫` : '-'}</td>)}<td className="amount-cell"><strong>{done.toLocaleString('vi-VN')} ₫</strong></td></tr>; })}{reportRows.length === 0 && <tr><td colSpan={7} className="empty-row">Nhấn “Áp dụng báo cáo” để tải danh sách nhân viên.</td></tr>}</tbody></table></div><div className="table-footer"><span>Tổng: <b>{crmData?.weeklyReport?.totalFormatted || '-'}</b></span></div></article></section>}
-        <section className="primary-grid"><article className="panel sales-panel"><div className="panel-heading"><div><h2>{active === 4 ? 'Dự kiến thu công nợ' : active === 8 ? 'Tiến độ và dự báo KPI tháng' : `Doanh số đã ghi theo ${salesPeriodView === 'week' ? 'tuần' : 'tháng'} (AMIS CRM · ${weeklyReportPeriod})`}</h2><p>{active === 4 ? 'Dòng tiền thực thu và phải thu trên đơn hàng' : `Nguồn: Báo cáo tiến độ thực hiện doanh số tuần AMIS CRM · ${weeklyReportPeriod}.`}</p></div><label className="select-chip"><select aria-label="Kiểu tổng hợp doanh số" value={salesPeriodView} onChange={event => { const view = event.target.value as 'week' | 'month'; setSalesPeriodView(view); if (view === 'month') loadMonthlyTrend(reportMonth); }}><option value="week">Theo tuần</option><option value="month">Theo tháng</option></select><ChevronDown size={13}/></label></div><div className="chart-legend"><span><i className="legend-dot green"/> Thực hiện (Báo cáo AMIS)</span></div><div className="chart-wrap"><div className="y-labels"><span>Cao nhất</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div><div className="chart"><div className="grid-lines"><i/><i/><i/><i/><i/></div><div className="bars">{salesPeriodBuckets.map((bucket, i) => <div className="bar-slot" key={bucket.label} title={`${bucket.label}: ${bucket.value.toLocaleString('vi-VN')} ₫`}><span className={`bar ${i === salesPeriodBuckets.length - 1 ? 'bar-highlight' : ''}`} style={{height: `${bucket.height}%`}}/></div>)}</div><div className="x-labels">{salesPeriodBuckets.map(bucket => <span key={bucket.label}>{bucket.label}</span>)}</div></div></div><div className="chart-bottom"><div><span>Tổng doanh số</span><strong>{reportTotal.toLocaleString('vi-VN')} ₫</strong></div><div><span>Trung bình / ngày</span><strong>{reportAverageDaily.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} ₫</strong></div><div><span>Mục tiêu tháng</span><strong>{kpiTarget > 0 ? `${kpiTarget.toLocaleString('vi-VN')} ₫` : 'Chưa nhập KPI'}</strong></div></div></article>
-          <article className="panel region-panel"><div className="panel-heading"><div><h2>{active === 2 ? 'Đại lý theo khu vực' : 'Doanh số T11 theo khu vực'}</h2><p>Phân bổ từ 59 đơn đã ghi tháng 11/2026</p></div><button className="icon-button small" onClick={() => notify('Đang mở chi tiết khu vực')}><MoreHorizontal size={18}/></button></div><div className="region-summary"><div className="region-total">{crmData?.summary?.totalSalesShort || '513,49 tr'}</div><span className="growth-pill"><ArrowUpRight size={13}/> {crmData?.counts?.orders || 59} đơn T11</span></div><div className="region-chart"><div className="region-y"><span>100%</span><span>66%</span><span>33%</span><span>0</span></div><div className="region-bars"><div className="region-grid"><i/><i/><i/><i/></div>{regionalBars.map((item) => <div className="region-column" key={item.name}><span className="region-bar" style={{height:`${item.heightPercent}%`,background:item.color}}/><small>{item.name}</small></div>)}</div></div><div className="region-legend">{regionalBars.slice(0, 3).map((item) => <span key={item.name}><i style={{background:item.color}}/> {item.name} <b>{item.valueFormatted}</b></span>)}</div></article></section>
+        {reportByEmployee && <section className="report-detail-view"><article className="panel table-panel"><div className="panel-heading"><div><h2>Chi tiết doanh số theo nhân viên · {weeklyReportPeriod}</h2><p>Thực hiện từng tuần từ Báo cáo tiến độ doanh số AMIS CRM</p></div></div><div className="table-scroll"><table><thead><tr><th>NHÂN VIÊN</th><th>TUẦN 1</th><th>TUẦN 2</th><th>TUẦN 3</th><th>TUẦN 4</th><th>TUẦN 5</th><th>TỔNG THÁNG</th></tr></thead><tbody>{reportRows.map((row, index) => { const weeks = ['First', 'Second', 'Third', 'Forth', 'Fifth'].map(name => Number(row[`DoneOf${name}Week`] || 0)); const done = Number(row.DoneOfMonth || 0); return <tr key={String(row.OUEmployeeID || index)}><td><strong>{String(row.OUEmployeeIDText || row.EmployeeName || 'Không rõ')}</strong></td>{weeks.map((value, week) => <td className="amount-cell" key={week}>{value ? `${value.toLocaleString('vi-VN')} ₫` : '-'}</td>)}<td className="amount-cell"><strong>{done.toLocaleString('vi-VN')} ₫</strong></td></tr>; })}{reportRows.length === 0 && <tr><td colSpan={7} className="empty-row">Chưa có chi tiết nhân viên cho tháng đã chọn.</td></tr>}</tbody></table></div><div className="table-footer"><span>Tổng: <b>{visibleReport?.weeklyReport.totalFormatted || '-'}</b></span></div></article></section>}
+        <section className="primary-grid"><article className="panel sales-panel"><div className="panel-heading"><div><h2>{active === 4 ? 'Dự kiến thu công nợ' : active === 8 ? 'Tiến độ và dự báo KPI tháng' : `Doanh số đã ghi theo ${salesPeriodView === 'week' ? 'tuần' : 'tháng'} (AMIS CRM · ${weeklyReportPeriod})`}</h2><p>{active === 4 ? 'Dòng tiền thực thu và phải thu trên đơn hàng' : `Nguồn: Báo cáo tiến độ thực hiện doanh số tuần AMIS CRM · ${weeklyReportPeriod}.`}</p></div><label className="select-chip"><select aria-label="Kiểu tổng hợp doanh số" value={salesPeriodView} onChange={event => { const view = event.target.value as 'week' | 'month'; setSalesPeriodView(view); if (view === 'month') loadMonthlyTrend(reportMonth); }}><option value="week">Theo tuần</option><option value="month">Theo tháng</option></select><ChevronDown size={13}/></label></div><div className="chart-legend"><span><i className="legend-dot green"/> Thực hiện (Báo cáo AMIS)</span></div><div className="chart-wrap"><div className="y-labels"><span>Cao nhất</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div><div className="chart"><div className="grid-lines"><i/><i/><i/><i/><i/></div><div className="bars">{salesPeriodBuckets.map((bucket, i) => <div className="bar-slot" key={bucket.label} title={`${bucket.label}: ${bucket.value.toLocaleString('vi-VN')} ₫`}><span className={`bar ${i === salesPeriodBuckets.length - 1 ? 'bar-highlight' : ''}`} style={{height: `${bucket.height}%`}}/></div>)}</div><div className="x-labels">{salesPeriodBuckets.map(bucket => <span key={bucket.label}>{bucket.label}</span>)}</div></div></div><div className="chart-bottom"><div><span>Tổng doanh số</span><strong>{reportTotal === undefined ? 'Chưa có dữ liệu' : `${reportTotal.toLocaleString('vi-VN')} ₫`}</strong></div><div><span>Trung bình / ngày</span><strong>{reportAverageDaily === undefined ? '—' : `${reportAverageDaily.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} ₫`}</strong></div><div><span>Mục tiêu tháng</span><strong>{kpiTarget > 0 ? `${kpiTarget.toLocaleString('vi-VN')} ₫` : 'Chưa nhập KPI'}</strong></div></div></article>
+          <article className="panel region-panel"><div className="panel-heading"><div><h2>{active === 2 ? 'Đại lý theo khu vực' : `Doanh số ${monthShortLabel} theo khu vực`}</h2><p>Doanh số đã ghi {monthYearLabel} từ AMIS CRM</p></div><button className="icon-button small" onClick={() => notify('Đang mở chi tiết khu vực')}><MoreHorizontal size={18}/></button></div><div className="region-summary"><div className="region-total">{regionalSnapshot?.month === reportMonth ? `${(regionalTotal / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} tr` : 'Chưa có dữ liệu'}</div><span className="growth-pill">{regionalSnapshot?.month === reportMonth ? `${visibleRegionalRows.length} khu vực` : 'Đang chờ đồng bộ'}</span></div><div className="region-chart"><div className="region-y"><span>100%</span><span>66%</span><span>33%</span><span>0</span></div><div className="region-bars"><div className="region-grid"><i/><i/><i/><i/></div>{regionalBars.map((item) => <div className="region-column" key={item.name}><span className="region-bar" style={{height:`${item.heightPercent}%`,background:item.color}}/><small>{item.name}</small></div>)}</div></div><div className="region-legend">{regionalBars.slice(0, 3).map((item) => <span key={item.name}><i style={{background:item.color}}/> {item.name} <b>{item.valueFormatted}</b></span>)}</div></article></section>
         <section className="report-insights" aria-label="Phân tích bổ sung">
-          <article className="insight-card"><div className="panel-heading"><h2>Doanh số theo khu vực</h2><button className="text-button" onClick={async () => { const loaded = await loadRegionalSales(reportMonth); notify(loaded ? 'Đã tải lại doanh số theo khu vực.' : 'Chưa thể tải snapshot khu vực; đang hiển thị dữ liệu dự phòng.'); }}>Tải lại khu vực</button></div>{regionalInsightRows.map((item) => <div className="insight-bar-row" key={item.misaCode || item.name}><span>{item.name}</span><i><b style={{ width: `${item.width}%` }}/></i><strong>{item.valueFormatted}</strong></div>)}</article>
+          <article className="insight-card"><div className="panel-heading"><h2>Doanh số theo khu vực</h2><button className="text-button" onClick={async () => { const loaded = await loadRegionalSales(reportMonth); notify(loaded ? 'Đã tải lại doanh số theo khu vực.' : 'Chưa có dữ liệu khu vực cho tháng đã chọn.'); }}>Tải lại khu vực</button></div>{regionalInsightRows.length > 0 ? regionalInsightRows.map((item) => <div className="insight-bar-row" key={item.misaCode || item.name}><span>{item.name}</span><i><b style={{ width: `${item.width}%` }}/></i><strong>{item.valueFormatted}</strong></div>) : <p>Chưa có dữ liệu khu vực cho {monthYearLabel}.</p>}</article>
           <article className="insight-card vehicle-card"><div className="panel-heading"><h2>Doanh số theo dòng xe</h2><button className="text-button" onClick={async () => { const loaded = await loadProductSales(reportMonth); notify(loaded ? 'Đã tải lại doanh số theo dòng xe.' : 'Chưa có snapshot doanh số theo dòng xe cho tháng đã chọn.'); }}>Tải lại dòng xe</button></div>{productInsightRows.length > 0 ? productInsightRows.map((item) => <div className="insight-bar-row" key={item.misaCode || item.name}><span>{item.name}</span><i><b style={{ width: `${item.width}%` }}/></i><strong>{item.valueFormatted}</strong></div>) : <p>Chưa có snapshot doanh số theo dòng xe cho tháng đã chọn.</p>}</article>
           <article className="insight-card debt-card"><div className="panel-heading"><h2>Công nợ theo tuổi nợ</h2><button className="text-button" onClick={async () => { const loaded = await loadReceivableAge(reportMonth); notify(loaded ? 'Đã tải lại công nợ theo tuổi nợ.' : 'Chưa có snapshot công nợ cho tháng đã chọn.'); }}>Tải lại công nợ</button></div><div className="debt-stack"><i/><i/><i/><i/></div>{debtAgeRows.map(([label, value], index) => <div className={`debt-row ${index >= 2 ? 'overdue' : ''}`} key={label}><span>{label}</span><strong>{value}</strong></div>)}<p>Tổng nợ quá hạn: {debtAgeSummary.totalOverdue} · Tổng công nợ: {debtAgeSummary.totalDebt}</p></article>
         </section>
